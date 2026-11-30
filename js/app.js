@@ -698,7 +698,10 @@ async function doVercelDeploy(name) {
     const res = await vercel.deploy(state.project, { name, onStep: line });
     state.project.deploy = { provider: 'vercel', vercelName: sanitize(name || state.project.name), url: res.url, lastDeployedAt: Date.now() };
     await saveNow();
-    prog.innerHTML = `<div class="deploy-done">✅ Deployed to Vercel!<br><a href="${escapeHtml(res.url)}" target="_blank" rel="noopener">${escapeHtml(res.url)}</a><br><span class="tiny muted">May take a few seconds to finish building. Re-deploy anytime to update.</span></div>`;
+    prog.innerHTML = `<div class="deploy-done">✅ Deployed to Vercel!<br>
+      <a href="${escapeHtml(res.url)}" target="_blank" rel="noopener">${escapeHtml(res.url)}</a> <span class="tiny muted">(opens now)</span>
+      ${res.prettyUrl ? `<br><a href="${escapeHtml(res.prettyUrl)}" target="_blank" rel="noopener">${escapeHtml(res.prettyUrl)}</a> <span class="tiny muted">(clean link — live in ~1 min)</span>` : ''}
+      <br><span class="tiny muted">Re-deploy anytime to update.</span></div>`;
     toast('Deployed to Vercel 🚀', { type: 'success' });
   } catch (err) {
     prog.innerHTML = `<div class="err">⚠ ${escapeHtml(err.message)}</div>`;

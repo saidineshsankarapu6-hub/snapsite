@@ -59,9 +59,11 @@ async function vercelDeploy(request) {
         });
       } catch (_) { /* best effort */ }
     }
+    // data.url is the deployment URL — it resolves immediately. The production
+    // alias can 404 until Vercel finishes building, so we return the reliable one.
     const aliases = Array.isArray(data.alias) ? data.alias : [];
-    const clean = aliases.find(a => !/-[a-z0-9]{9,}\.vercel\.app$/.test(a)) || aliases[0] || data.url;
-    return json({ url: 'https://' + clean, deploymentUrl: 'https://' + data.url, id: data.id });
+    const pretty = aliases.find(a => !/-[a-z0-9]{9,}\.vercel\.app$/.test(a)) || null;
+    return json({ url: 'https://' + data.url, prettyUrl: pretty ? 'https://' + pretty : null, id: data.id });
   } catch (e) {
     return json({ error: e.message }, 500);
   }

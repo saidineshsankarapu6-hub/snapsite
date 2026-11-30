@@ -106,7 +106,7 @@ export async function vercelDeploy(token, name, files) {
     } catch { /* best effort */ }
   }
 
-  return { ok: true, body: { url: 'https://' + publicUrl(data), deploymentUrl: 'https://' + data.url, id: data.id } };
+  return { ok: true, body: { url: 'https://' + data.url, prettyUrl: publicUrl(data) ? 'https://' + publicUrl(data) : null, id: data.id } };
 }
 
 // Convert our file map to Vercel's inline format; data-URL assets go as base64.
@@ -123,11 +123,10 @@ function toVercelFiles(files) {
   });
 }
 
-// Prefer the clean production domain over the hashed deployment URL.
+// The clean production alias, if present (may take a minute to go live).
 function publicUrl(data) {
   const aliases = Array.isArray(data.alias) ? data.alias : [];
-  const clean = aliases.find(a => !/-[a-z0-9]{9,}\.vercel\.app$/.test(a));
-  return clean || aliases[0] || data.url;
+  return aliases.find(a => !/-[a-z0-9]{9,}\.vercel\.app$/.test(a)) || null;
 }
 
 function readBody(req) {
