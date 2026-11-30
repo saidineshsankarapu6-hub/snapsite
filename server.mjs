@@ -67,12 +67,10 @@ async function handleVercel(req, res) {
 async function handleAiProxy(req, res) {
   try {
     const { url, key, payload } = JSON.parse(await readBody(req));
-    if (!url || !key || !payload) return sendJson(res, 400, { error: 'Missing url, key or payload.' });
-    const r = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${key}` },
-      body: JSON.stringify(payload),
-    });
+    if (!url || !payload) return sendJson(res, 400, { error: 'Missing url or payload.' });
+    const headers = { 'Content-Type': 'application/json' };
+    if (key) headers['Authorization'] = `Bearer ${key}`; // Gemini passes key in the URL instead
+    const r = await fetch(url, { method: 'POST', headers, body: JSON.stringify(payload) });
     res.writeHead(r.status, { 'Content-Type': r.headers.get('content-type') || 'application/json' });
     if (r.body) {
       const reader = r.body.getReader();

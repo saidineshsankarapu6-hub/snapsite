@@ -22,6 +22,7 @@ export const PROVIDERS = {
     models: ['gemini-3.8-flash', 'gemini-3.8-pro', 'gemini-flash-latest', 'gemini-pro-latest'],
     defaultModel: 'gemini-3.8-flash',
     kind: 'gemini',
+    proxy: true,
     endpoint: 'https://generativelanguage.googleapis.com/v1beta/models',
   },
 };
@@ -142,6 +143,22 @@ export const ai = {
         }
         const body = { contents, generationConfig: { temperature, maxOutputTokens: 8192 } };
         if (sys) body.systemInstruction = { parts: [{ text: sys }] };
+
+        // Some networks/browsers (often on mobile) block the direct call to
+        // generativelanguage.googleapis.com. Route through our proxy so the
+        // request is made server-side (the key stays in the URL, no CORS).
+        if (cfg.proxy) {
+          const geminiUrl = `${cfg.endpoint}/${model}:generateContent?key=${encodeURIComponent(key)}`;
+          const res = await fetch('/api/ai-proxy', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ctrl.signal,
+            body: JSON.stringify({ url: geminiUrl, key: '', payload: body }),
+          });
+          if (res.status === 404) throw new Error(`${cfg.label} needs the proxy — use the deployed app or run "node server.mjs".`);
+          if (!res.ok) throw await providerError(res, cfg.label);
+          const data = await res.json();
+          return (data.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
+        }
+
         const method = stream ? 'streamGenerateContent' : 'generateContent';
         const q = stream ? `alt=sse&key=${encodeURIComponent(key)}` : `key=${encodeURIComponent(key)}`;
         const res = await fetch(`${cfg.endpoint}/${model}:${method}?${q}`, {

@@ -17,12 +17,10 @@ export default {
 async function aiProxy(request) {
   try {
     const { url, key, payload } = await request.json();
-    if (!url || !key || !payload) return json({ error: 'Missing url, key or payload.' }, 400);
-    const r = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${key}` },
-      body: JSON.stringify(payload),
-    });
+    if (!url || !payload) return json({ error: 'Missing url or payload.' }, 400);
+    const headers = { 'Content-Type': 'application/json' };
+    if (key) headers['Authorization'] = `Bearer ${key}`; // Gemini passes key in the URL instead
+    const r = await fetch(url, { method: 'POST', headers, body: JSON.stringify(payload) });
     return new Response(r.body, { status: r.status, headers: { 'Content-Type': r.headers.get('content-type') || 'application/json' } });
   } catch (e) {
     return json({ error: e.message }, 502);

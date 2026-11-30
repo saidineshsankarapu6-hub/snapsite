@@ -5,14 +5,12 @@
 export async function onRequestPost({ request }) {
   try {
     const { url, key, payload } = await request.json();
-    if (!url || !key || !payload) {
-      return new Response(JSON.stringify({ error: 'Missing url, key or payload.' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+    if (!url || !payload) {
+      return new Response(JSON.stringify({ error: 'Missing url or payload.' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
     }
-    const r = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${key}` },
-      body: JSON.stringify(payload),
-    });
+    const headers = { 'Content-Type': 'application/json' };
+    if (key) headers['Authorization'] = `Bearer ${key}`; // Gemini passes key in the URL instead
+    const r = await fetch(url, { method: 'POST', headers, body: JSON.stringify(payload) });
     // Pass the (possibly streaming) response straight through.
     return new Response(r.body, {
       status: r.status,
