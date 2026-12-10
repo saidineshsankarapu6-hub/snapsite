@@ -19,7 +19,8 @@ export const PROVIDERS = {
   gemini: {
     label: 'Google Gemini',
     signup: 'https://aistudio.google.com/apikey',
-    models: ['gemini-3.8-flash', 'gemini-3.8-pro', 'gemini-flash-latest', 'gemini-pro-latest'],
+    // Flash only — pro models have 0 free-tier quota (limit:0), so they always fail.
+    models: ['gemini-3.8-flash', 'gemini-flash-latest'],
     defaultModel: 'gemini-3.8-flash',
     kind: 'gemini',
     proxy: true,
@@ -32,12 +33,13 @@ const K_MODEL = (p) => `ps.ai.model.${p}`;
 const K_KEY = (p) => `ps.ai.key.${p}`;
 const K_PERSIST = 'ps.ai.persist';
 
-// One-time migration: drop deprecated Gemini model selections (1.x / 2.x) that
-// Google has retired, so the current default model is used instead.
+// One-time migration: drop Gemini model selections that don't work on the free
+// tier — retired 1.x / 2.x models, and any "pro" model (0 free-tier quota) — so
+// the current flash default is used instead.
 (function migrateModels() {
   try {
     const m = localStorage.getItem(K_MODEL('gemini'));
-    if (m && /^gemini-(1|2)\./.test(m)) localStorage.removeItem(K_MODEL('gemini'));
+    if (m && (/^gemini-(1|2)\./.test(m) || /pro/i.test(m))) localStorage.removeItem(K_MODEL('gemini'));
   } catch { /* ignore */ }
 })();
 
@@ -241,7 +243,10 @@ export const ai = {
     // overloaded 503 model falls over to another backend). For image prompts we
     // use vision-capable models: Gemini first, then Groq's Llama-4 vision.
     const attempts = [];
-    const addGemini = () => [...new Set([ai.getModel('gemini'), 'gemini-flash-latest', 'gemini-pro-latest'])]
+    // Only FLASH models have free quota — pro models are limit:0 on the free tier,
+    // so they always fail and just clutter the error list. Flash-only here.
+    const addGemini = () => [...new Set([ai.getModel('gemini'), 'gemini-flash-latest', 'gemini-3.8-flash'])]
+      .filter(m => /flash/i.test(m))
       .forEach(model => attempts.push({ provider: 'gemini', model }));
 
     if (images.length) {
