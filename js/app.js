@@ -216,6 +216,7 @@ async function createFromPrompt(prompt) {
     const result = await ai.generateSite(prompt, null, {
       onAttempt: (p) => { hint.textContent = `✨ Asking ${PROVIDERS[p].label}…`; },
       onFailover: (from, to) => { hint.textContent = `${PROVIDERS[from].label} unavailable — switching to ${PROVIDERS[to].label}…`; },
+      onRetry: (p, _n, wait) => { hint.textContent = `${PROVIDERS[p].label} busy — retrying in ${Math.ceil(wait / 1000)}s…`; },
       onToken: (_d, full) => { hint.textContent = `✍️ writing code… (${full.length} chars)`; },
     });
     const name = prompt.split('\n')[0].slice(0, 40);
@@ -431,6 +432,7 @@ async function sendAI() {
       images, imageNote,
       onAttempt: (p) => { thinking.text = `Asking ${PROVIDERS[p].label}…`; scheduleAIRender(); },
       onFailover: (from, to) => { thinking.text = `${PROVIDERS[from].label} unavailable — switching to ${PROVIDERS[to].label}…`; toast(`Switched to ${PROVIDERS[to].label}`); scheduleAIRender(); },
+      onRetry: (p, _n, wait) => { thinking.text = `${PROVIDERS[p].label} busy — retrying in ${Math.ceil(wait / 1000)}s…`; scheduleAIRender(); },
       onToken: (_d, full) => { thinking.text = `✍️ writing code… (${full.length} chars)`; scheduleAIRender(); },
     });
     Object.assign(thinking, { text: result.notes || `Done (${PROVIDERS[result.provider].label}).`, files: result.files, pending: false });

@@ -230,7 +230,7 @@ export const ai = {
   // ---- High level: generate or edit a whole site, returns {files, provider}.
   // Retries transient 5xx once per provider, then fails over. Streams if onToken set. ----
   async generateSite(userPrompt, currentFiles = null, opts = {}) {
-    const { onAttempt, onFailover, onToken, signal, images = [], imageNote = '' } = opts;
+    const { onAttempt, onFailover, onRetry, onToken, signal, images = [], imageNote = '' } = opts;
     const order = ai.getFailoverOrder();
     if (!order.length) throw new Error('No AI key set. Add your free Gemini or Groq key in settings.');
 
@@ -280,6 +280,19 @@ export const ai = {
         netErr = err;
       }
       if (netErr) {
+        // Transient (rate-limit / server-overload): the model is fine, it's just
+        // busy. Wait the suggested time (capped) and retry the SAME model before
+        // failing over — this self-heals Groq's 8000 TPM pile-ups and Gemini 503s.
+        if (netErr.transient && (attempts[i]._retries || 0) < 2) {
+          attempts[i]._retries = (attempts[i]._retries || 0) + 1;
+          let wait = netErr.retryAfterMs || 0;
+          if (!wait || wait > 8000) wait = Math.min(8000, 1500 * attempts[i]._retries);
+          wait = Math.max(wait, 800) + 250;
+          onRetry?.(provider, attempts[i]._retries, wait);
+          try { await sleep(wait, signal); } catch (e) { if (e.name === 'AbortError') throw e; }
+          i--; // retry this same attempt
+          continue;
+        }
         // Auto-heal a renamed/removed model: fetch the real list, pick a valid one, retry once.
         const modelGone = /does not exist|no longer available|not found|unknown model|invalid model|\b404\b/i.test(netErr.message);
         if (modelGone && !attempts[i]._fixed) {
@@ -315,6 +328,15 @@ export const ai = {
     throw new Error('All attempts failed. ' + summary);
   },
 };
+
+// Wait `ms`, but reject immediately if the caller aborts.
+function sleep(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new DOMException('Aborted', 'AbortError'));
+    const t = setTimeout(resolve, ms);
+    signal?.addEventListener?.('abort', () => { clearTimeout(t); reject(new DOMException('Aborted', 'AbortError')); }, { once: true });
+  });
+}
 
 // Read a Server-Sent-Events stream; `extract(json)` returns the text delta.
 async function readSSE(res, arm, extract, onToken) {
@@ -643,8 +665,21 @@ async function providerError(res, label) {
     detail = j.error?.message || j.error?.toString?.() || JSON.stringify(j.error || j);
   } catch { detail = await res.text().catch(() => ''); }
 
-  if (res.status === 401 || res.status === 403) return new Error(`${label}: invalid or unauthorized API key.`);
-  if (res.status === 429) return new Error(`${label}: rate limit / quota reached. Wait a moment or switch provider. ${detail}`.trim());
-  if (res.status >= 500) return new Error(`${label}: provider server error (${res.status}). Try again shortly.`);
-  return new Error(`${label} error ${res.status}: ${detail || res.statusText}`);
+  let err;
+  if (res.status === 401 || res.status === 403) err = new Error(`${label}: invalid or unauthorized API key.`);
+  else if (res.status === 429) err = new Error(`${label}: rate limit / quota reached. Wait a moment or switch provider. ${detail}`.trim());
+  else if (res.status >= 500) err = new Error(`${label}: provider server error (${res.status}). Try again shortly.`);
+  else err = new Error(`${label} error ${res.status}: ${detail || res.statusText}`);
+
+  err.status = res.status;
+  // Work out how long to wait before a retry is worthwhile: prefer Retry-After,
+  // else a "try again in 5.08s" hint in the message, else a default.
+  let ms = 0;
+  const ra = res.headers?.get?.('retry-after');
+  if (ra) ms = /^\d+$/.test(ra.trim()) ? +ra * 1000 : Math.max(0, new Date(ra) - Date.now());
+  if (!ms) { const m = /try again in ([\d.]+)\s*s/i.exec(detail || ''); if (m) ms = Math.ceil(parseFloat(m[1]) * 1000); }
+  err.retryAfterMs = ms;
+  // Transient = worth retrying the same model after a short wait.
+  err.transient = res.status === 429 || res.status === 503 || res.status === 529;
+  return err;
 }
