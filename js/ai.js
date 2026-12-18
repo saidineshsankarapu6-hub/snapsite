@@ -413,6 +413,7 @@ const IMG_LIB = {
   automotive: ['1449824913935-59a10b8d2000'],
   legal:      ['1589829545856-d10d557cf95f'],
   wedding:    ['1519741497674-611481863552', '1540575467063-178a50c2df87'],
+  celebration:['1530103862676-de8c9debad1d', '1464349095431-e9a21285b5f3', '1513151233558-d860c5398176', '1511795409834-ef04bbd61622', '1533294455009-a77b7557d2d1'],
   creative:   ['1472099645785-5658abf4ff4e'],
   business:   ['1521737604893-d14cc237f11d', '1600880292203-757bb62b4baf'],
 };
@@ -431,13 +432,16 @@ const IMG_RULES = [
   ['pets',       /\bpet\b|\bvet\b|veterinary|animal|\bdog\b|\bcat\b/i],
   ['automotive', /\bcar\b|\bauto|vehicle|garage|mechanic|dealership|motor/i],
   ['legal',      /\blaw\b|legal|attorney|lawyer|\bfirm\b|justice|notary/i],
-  ['wedding',    /wedding|\bevent|conference|party|celebration|banquet/i],
+  ['celebration',/birthday|b-?day|\bwish|congrat|celebrat|\bparty\b|anniversar|greeting|festiv|\bnew year|christmas|\bxmas|diwali|\bholi\b|\beid\b|graduation|baby shower|farewell|\bprom\b/i],
+  ['wedding',    /wedding|\bevent|conference|banquet|reception|\bbride|\bgroom/i],
   ['creative',   /portfolio|photograph|\bdesign|\bart\b|creative|\bagency/i],
 ];
+// Returns the best-matching category, or null when nothing clearly matches.
+// IMPORTANT: no generic fallback — an irrelevant photo is worse than none.
 function detectCategory(prompt) {
   const p = String(prompt || '');
   for (const [cat, re] of IMG_RULES) if (re.test(p)) return cat;
-  return 'business';
+  return null;
 }
 // Is the request an app/tool/game (TYPE A) rather than a content website?
 // Tools should have NO decorative stock photos at all.
@@ -448,8 +452,13 @@ const BAD_IMG_HOST = /(?:picsum\.photos|loremflickr\.com|source\.unsplash\.com|p
 
 export function fixImages(files, userPrompt) {
   if (!files) return files;
-  const tool = isToolRequest(userPrompt);
-  const ids = IMG_LIB[detectCategory(userPrompt)] || IMG_LIB.business;
+  const category = detectCategory(userPrompt);
+  const ids = category ? IMG_LIB[category] : null;
+  // When we DON'T have relevant photos for this theme (a tool, or a topic that
+  // matches no category) we must NOT substitute random/office stock photos —
+  // an irrelevant image is worse than none. In that case we strip the bad
+  // images instead, leaving the page's gradient/CSS design to stand on its own.
+  const stripInstead = isToolRequest(userPrompt) || !ids;
   let n = 0;
   const pick = (w, h) => `https://images.unsplash.com/photo-${ids[n++ % ids.length]}?auto=format&fit=crop&w=${w}&h=${h}&q=80`;
   // Hosts that give random or broken images.
@@ -459,15 +468,14 @@ export function fixImages(files, userPrompt) {
     if (typeof files[name] !== 'string') continue;
     let html = files[name];
 
-    if (tool) {
-      // A tool should have no decorative photos: drop whole <img> tags that
-      // point at a random/placeholder host, and blank out CSS background urls.
+    if (stripInstead) {
+      // Drop whole <img> tags pointing at a random/placeholder host, blank out
+      // CSS background urls, and neutralise any leftover bare bad URL.
       html = html.replace(/<img\b[^>]*>/gi, (tag) => BAD_IMG_HOST.test(tag) ? '' : tag);
       html = html.replace(/url\(\s*['"]?[^)'"]*['"]?\s*\)/gi, (frag) => BAD_IMG_HOST.test(frag) ? 'none' : frag);
-      // Any leftover bare bad URL → neutralise to a transparent pixel.
       html = html.replace(badUrl, 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==');
     } else {
-      // Content site: swap each random/broken URL for a topic-relevant photo.
+      // Known theme: swap each random/broken URL for a topic-relevant photo.
       html = html.replace(badUrl, (url) => {
         const m = url.match(/(\d{3,4})\D+(\d{3,4})/); // reuse any WxH hint from the bad URL
         let w = m ? +m[1] : 1200, h = m ? +m[2] : 800;
@@ -508,10 +516,10 @@ LANDING-PAGE RECIPE — TYPE B ONLY (do NOT apply any of this to a TYPE A tool):
 - LAYOUT: generous whitespace (sections padded 4–6rem vertically), centered containers max-width ~1100px.
 - SECTIONS: at least 4–5 real sections suited to the request — e.g. hero, features/services (cards), gallery/showcase, testimonials or about, and a styled footer.
 - CARDS: elevated surfaces, border-radius 16px, soft shadow, hover transform: translateY(-4px).
-- MOTION: subtle fade/slide-in-on-scroll using a small IntersectionObserver in script.js.
-- IMAGES (TYPE B ONLY): use ONLY the IMAGE LIBRARY below so every photo is RELEVANT to the topic. NEVER use picsum.photos, loremflickr, source.unsplash.com, or any made-up image URL. Do NOT add decorative photos to a TYPE A tool.
+- MOTION: subtle fade/slide-in-on-scroll using a small IntersectionObserver in script.js. CRITICAL: content must be VISIBLE BY DEFAULT — never set elements to opacity:0 and rely only on JS to reveal them. If you animate, the element must still end up fully visible, and must be readable even if JS does not run (use the IntersectionObserver only to ADD an "in" class that plays the animation; the base style must already be visible, or add a fallback so nothing stays hidden). NEVER produce a page with large blank/empty areas.
+- IMAGES (TYPE B ONLY): Use a photo ONLY when the site's topic MATCHES a category in the IMAGE LIBRARY below. If the topic does NOT clearly match a category, DO NOT use stock photos at all — instead use a rich gradient background, CSS shapes/blobs/patterns, and relevant EMOJI (e.g. 🎉🎂🎈🥳 for a birthday, 🎄 for christmas). An irrelevant photo is WORSE than no photo. NEVER use picsum.photos, loremflickr, source.unsplash.com, a generic office photo as a filler, or any made-up image URL.
 
-IMAGE LIBRARY (TYPE B content sites only — pick the category that best matches the topic):
+IMAGE LIBRARY (TYPE B content sites only — ONLY use a photo when the topic matches one of these):
 Build each image URL as: https://images.unsplash.com/photo-<ID>?auto=format&fit=crop&w=<W>&h=<H>&q=80
 (hero: w=1600&h=900 · card/gallery: w=800&h=600 · avatar/square: w=600&h=600). Use <IDs> from the matching category:
 - healthcare/medical/clinic/dental: 1576091160550-2173dba999ef, 1505751172876-fa1923c5c528, 1538108149393-fbbd81895907
@@ -532,7 +540,8 @@ Build each image URL as: https://images.unsplash.com/photo-<ID>?auto=format&fit=
 - automotive/cars: 1449824913935-59a10b8d2000
 - law/legal/attorney: 1589829545856-d10d557cf95f
 - wedding/events/conference: 1519741497674-611481863552, 1540575467063-178a50c2df87
-If no category fits well, use the business/corporate or travel/nature IDs. Reuse IDs across sections if needed, but prefer variety. Always set a descriptive alt attribute.
+- birthday/party/celebration/anniversary/greeting/festival: 1530103862676-de8c9debad1d, 1464349095431-e9a21285b5f3, 1513151233558-d860c5398176, 1511795409834-ef04bbd61622, 1533294455009-a77b7557d2d1
+If NO category above clearly matches the topic, DO NOT use any stock photo — use a gradient + CSS shapes + relevant emoji instead (an irrelevant photo is worse than none). When you do use photos, prefer variety and always set a descriptive alt attribute.
 - Fully responsive (CSS grid/flex, mobile breakpoint). Semantic, accessible HTML.
 - COMPLETE, working code — no "TODO", no "...", no omitted sections. Make it genuinely beautiful, like a top agency landing page.
 

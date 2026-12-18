@@ -32,6 +32,24 @@ const BRIDGE = `<script>
   window.addEventListener('unhandledrejection', function(e){
     send('error', ['Unhandled promise rejection: ' + (e.reason && e.reason.message || e.reason)]);
   });
+  // Reveal failsafe: scroll-in animations that start at opacity:0 can leave
+  // whole sections invisible (big blank areas) if the observer never fires in
+  // this preview. After the page settles, force anything still invisible to show.
+  function unhide(){
+    try {
+      document.querySelectorAll('body *').forEach(function(el){
+        var s = getComputedStyle(el);
+        if (parseFloat(s.opacity) === 0 && el.offsetHeight >= 0) {
+          el.style.setProperty('opacity','1','important');
+          if (/translate|scale|rotate/i.test(s.transform) && s.transform !== 'none') {
+            el.style.setProperty('transform','none','important');
+          }
+        }
+      });
+    } catch(e){}
+  }
+  window.addEventListener('load', function(){ setTimeout(unhide, 1400); });
+  setTimeout(unhide, 2500);
 })();
 <\/script>`;
 
