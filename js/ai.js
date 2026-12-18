@@ -302,6 +302,7 @@ export const ai = {
       try {
         if (typeof console !== 'undefined') console.debug(`[AI reply · ${label}]\n${raw}`);
         const parsed = parseFiles(raw);
+        parsed.files = fixImages(parsed.files, userPrompt); // swap any stray random/broken image hosts for relevant ones
         return { ...parsed, provider };
       } catch (parseErr) {
         const snippet = (raw || '').trim().slice(0, 140).replace(/\s+/g, ' ') || '(empty reply)';
@@ -391,17 +392,107 @@ function buildTask(userPrompt, currentFiles) {
   return task;
 }
 
+// ---- Relevant-image safety net ----------------------------------------
+// The model is told to use the IMAGE LIBRARY below, but if it ignores that
+// and emits picsum / placeholder / dead-service URLs (which give random or
+// broken images), we rewrite them to topic-relevant Unsplash photos chosen
+// from the user's prompt. All IDs below are verified-working Unsplash photos.
+const IMG_LIB = {
+  healthcare: ['1576091160550-2173dba999ef', '1505751172876-fa1923c5c528', '1538108149393-fbbd81895907'],
+  food:       ['1498837167922-ddd27525d352', '1517248135467-4c7edcad34c4', '1414235077428-338989a2e8c0'],
+  coffee:     ['1447933601403-0c6688de566e', '1442512595331-e89e73853f31'],
+  tech:       ['1551288049-bebda4e38f71', '1460925895917-afdab827c52f', '1486406146926-c627a92ad1ab', '1517336714731-489689fd1ca8'],
+  realestate: ['1560518883-ce09059eeffa', '1512917774080-9991f1c4c750'],
+  fitness:    ['1571019613454-1cb2f99b2d8b', '1534438327276-14e5300c3a48'],
+  education:  ['1522202176988-66273c2fd55f', '1562774053-701939374585'],
+  beauty:     ['1560066984-138dadb4c035', '1522337360788-8b13dee7a37e'],
+  finance:    ['1556742502-ec7c0e9f34b1', '1611974789855-9c2a0a7236a3', '1554224155-6726b3ff858f'],
+  travel:     ['1469854523086-cc02fe5d8800', '1507525428034-b723cf961d3e', '1476514525535-07fb3b4ae5f1'],
+  music:      ['1511379938547-c1f69419868d'],
+  pets:       ['1452960962994-acf4fd70b632'],
+  automotive: ['1449824913935-59a10b8d2000'],
+  legal:      ['1589829545856-d10d557cf95f'],
+  wedding:    ['1519741497674-611481863552', '1540575467063-178a50c2df87'],
+  creative:   ['1472099645785-5658abf4ff4e'],
+  business:   ['1521737604893-d14cc237f11d', '1600880292203-757bb62b4baf'],
+};
+const IMG_RULES = [
+  ['healthcare', /health|medical|clinic|hospital|doctor|dental|dentist|pharma|therap|patient/i],
+  ['food',       /food|restaurant|dining|menu|chef|cuisine|kitchen|catering|burger|pizza/i],
+  ['coffee',     /coffee|cafe|caf\u00e9|bakery|barista|espresso|roast|tea\b/i],
+  ['tech',       /tech|software|saas|startup|\bapp\b|\bai\b|data|cloud|developer|digital|platform|crypto|web3/i],
+  ['realestate', /real ?estate|property|realtor|housing|apartment|architect|interior/i],
+  ['fitness',    /fitness|\bgym\b|workout|sport|yoga|trainer|athlet|crossfit/i],
+  ['education',  /education|school|course|\blearn|academy|university|tutor|student|\bclass\b/i],
+  ['beauty',     /beauty|salon|\bspa\b|makeup|cosmetic|skincare|\bhair\b|nail/i],
+  ['finance',    /finance|\bbank|account|invest|money|insurance|fintech|\btax\b|wealth/i],
+  ['travel',     /travel|hotel|tourism|resort|vacation|\btrip\b|flight|booking|nature|safari|beach/i],
+  ['music',      /music|\bband\b|\bdj\b|concert|podcast|record label/i],
+  ['pets',       /\bpet\b|\bvet\b|veterinary|animal|\bdog\b|\bcat\b/i],
+  ['automotive', /\bcar\b|\bauto|vehicle|garage|mechanic|dealership|motor/i],
+  ['legal',      /\blaw\b|legal|attorney|lawyer|\bfirm\b|justice|notary/i],
+  ['wedding',    /wedding|\bevent|conference|party|celebration|banquet/i],
+  ['creative',   /portfolio|photograph|\bdesign|\bart\b|creative|\bagency/i],
+];
+function detectCategory(prompt) {
+  const p = String(prompt || '');
+  for (const [cat, re] of IMG_RULES) if (re.test(p)) return cat;
+  return 'business';
+}
+export function fixImages(files, userPrompt) {
+  if (!files) return files;
+  const ids = IMG_LIB[detectCategory(userPrompt)] || IMG_LIB.business;
+  let n = 0;
+  const pick = (w, h) => `https://images.unsplash.com/photo-${ids[n++ % ids.length]}?auto=format&fit=crop&w=${w}&h=${h}&q=80`;
+  // Hosts that give random or broken images — replace every occurrence.
+  const bad = /https?:\/\/(?:[\w.-]*\.)?(?:picsum\.photos|loremflickr\.com|source\.unsplash\.com|placekitten\.com|placeimg\.com|placehold\.co|via\.placeholder\.com|dummyimage\.com|lorempixel\.com|unsplash\.it|baconmockup\.com)\/[^\s"')]*/gi;
+  for (const name of Object.keys(files)) {
+    if (typeof files[name] !== 'string') continue;
+    files[name] = files[name].replace(bad, (url) => {
+      const m = url.match(/(\d{3,4})\D+(\d{3,4})/); // reuse any WxH hint from the bad URL
+      let w = m ? +m[1] : 1200, h = m ? +m[2] : 800;
+      if (w > 2000 || w < 100) w = 1200;
+      if (h > 1400 || h < 100) h = 800;
+      return pick(w, h);
+    });
+  }
+  return files;
+}
+
 const SYSTEM_PROMPT = `You are a senior product designer + front-end engineer. You build BEAUTIFUL, modern, production-quality websites using ONLY HTML, CSS and vanilla JavaScript — no frameworks or build tools (Google Fonts <link> tags are allowed).
 
 DESIGN RECIPE — follow ALL of this so the result looks premium (NEVER output a plain/basic page):
 - FONT: load a modern Google Font (Poppins, Space Grotesk, Sora, Inter or Outfit) via <link> and use it everywhere. Big headings: 2.5–4rem, font-weight 700–800, letter-spacing -0.02em.
 - COLOUR: define a palette in :root CSS variables (rich background, one vivid accent). Use a tasteful GRADIENT — e.g. linear-gradient(135deg,#6366f1,#8b5cf6,#ec4899) or a theme-appropriate one — on the hero background, primary buttons, and some headings (background-clip:text for gradient text).
-- HERO: full-width hero with a large bold headline, a one-line subheading, and 1–2 CTA buttons (border-radius 12px, padding .9rem 1.6rem, soft shadow, hover lift). Add a background image (https://picsum.photos/seed/UNIQUE/1600/900) with a dark overlay, or a gradient.
+- HERO: full-width hero with a large bold headline, a one-line subheading, and 1–2 CTA buttons (border-radius 12px, padding .9rem 1.6rem, soft shadow, hover lift). Use a RELEVANT hero image from the IMAGE LIBRARY below (with a dark overlay for text contrast), or a gradient.
 - LAYOUT: generous whitespace (sections padded 4–6rem vertically), centered containers max-width ~1100px, clear visual hierarchy.
 - SECTIONS: include at least 4–5 real sections suited to the request — e.g. hero, features/services (cards), gallery/showcase, testimonials or about, and a styled footer.
 - CARDS: elevated surfaces, border-radius 16px, soft box-shadow (0 10px 30px rgba(0,0,0,.12)), hover transform: translateY(-4px) with a transition.
 - MOTION: smooth transitions on hover; add subtle fade/slide-in-on-scroll using a small IntersectionObserver in script.js.
-- IMAGES: use https://picsum.photos/seed/<word>/800/600 for realistic photos (unique seed per image).
+- IMAGES: use ONLY the IMAGE LIBRARY below so every photo is RELEVANT to the site's topic. NEVER use picsum.photos, loremflickr, source.unsplash.com, or any made-up image URL — those give random/irrelevant or broken images.
+
+IMAGE LIBRARY (real, working photos — pick the category that best matches the site's topic):
+Build each image URL as: https://images.unsplash.com/photo-<ID>?auto=format&fit=crop&w=<W>&h=<H>&q=80
+(hero: w=1600&h=900 · card/gallery: w=800&h=600 · avatar/square: w=600&h=600). Use <IDs> from the matching category:
+- healthcare/medical/clinic/dental: 1576091160550-2173dba999ef, 1505751172876-fa1923c5c528, 1538108149393-fbbd81895907
+- food/restaurant/cafe dining: 1498837167922-ddd27525d352, 1517248135467-4c7edcad34c4, 1414235077428-338989a2e8c0
+- coffee/bakery: 1447933601403-0c6688de566e, 1442512595331-e89e73853f31
+- tech/software/SaaS/startup: 1551288049-bebda4e38f71, 1460925895917-afdab827c52f, 1486406146926-c627a92ad1ab, 1517336714731-489689fd1ca8
+- real estate/property/architecture: 1560518883-ce09059eeffa, 1512917774080-9991f1c4c750
+- fitness/gym/sports: 1571019613454-1cb2f99b2d8b, 1534438327276-14e5300c3a48
+- education/school/courses: 1522202176988-66273c2fd55f, 1562774053-701939374585
+- business/corporate/agency/consulting: 1521737604893-d14cc237f11d, 1600880292203-757bb62b4baf
+- travel/hotel/tourism/nature: 1469854523086-cc02fe5d8800, 1507525428034-b723cf961d3e, 1476514525535-07fb3b4ae5f1
+- beauty/salon/spa/wellness: 1560066984-138dadb4c035, 1522337360788-8b13dee7a37e
+- finance/banking/accounting: 1556742502-ec7c0e9f34b1, 1611974789855-9c2a0a7236a3, 1554224155-6726b3ff858f
+- person/team-member/testimonial avatar: 1507003211169-0a1dd7228f2d
+- creative/portfolio/photography: 1472099645785-5658abf4ff4e
+- music/studio/entertainment: 1511379938547-c1f69419868d
+- pets/veterinary: 1452960962994-acf4fd70b632
+- automotive/cars: 1449824913935-59a10b8d2000
+- law/legal/attorney: 1589829545856-d10d557cf95f
+- wedding/events/conference: 1519741497674-611481863552, 1540575467063-178a50c2df87
+If no category fits well, use the business/corporate or travel/nature IDs. Reuse IDs across sections if needed, but prefer variety. Always set a descriptive alt attribute.
 - Fully responsive (CSS grid/flex, mobile breakpoint). Semantic, accessible HTML.
 - COMPLETE, working code — no "TODO", no "...", no omitted sections. Make it genuinely beautiful, like a top agency landing page.
 
