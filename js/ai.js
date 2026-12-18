@@ -66,7 +66,7 @@ export const ai = {
 
   // ---- Low level chat call. messages: [{role, content}].
   // Pass onToken(delta, full) to stream the reply (feels much faster). ----
-  async chat(messages, { provider = ai.getProvider(), model = ai.getModel(provider), signal, temperature = 0.4, timeoutMs = 90000, onToken, images = [] } = {}) {
+  async chat(messages, { provider = ai.getProvider(), model = ai.getModel(provider), signal, temperature = 0.4, timeoutMs = 90000, onToken, images = [], meta = {} } = {}) {
     const cfg = PROVIDERS[provider];
     if (!cfg) throw new Error('Unknown provider: ' + provider);
     const key = ai.getKey(provider);
@@ -123,10 +123,10 @@ export const ai = {
         const res = await fetch(target, { method: 'POST', headers, signal: ctrl.signal, body: fetchBody });
         if (res.status === 404 && cfg.proxy) throw new Error(`${cfg.label} needs the proxy — run "node server.mjs" (not a plain static server).`);
         if (!res.ok) throw await providerError(res, cfg.label);
-        if (useStream) return await readSSE(res, arm, (j) => j.choices?.[0]?.delta?.content || '', onToken);
+        if (useStream) return await readSSE(res, arm, (j) => j.choices?.[0]?.delta?.content || '', onToken, meta);
         // Robust: some providers may return a bare string instead of JSON.
         const text = await res.text();
-        try { return JSON.parse(text).choices?.[0]?.message?.content || ''; }
+        try { const j = JSON.parse(text); meta.finishReason = j.choices?.[0]?.finish_reason; return j.choices?.[0]?.message?.content || ''; }
         catch { return text; }
       }
 
@@ -158,6 +158,7 @@ export const ai = {
           if (res.status === 404) throw new Error(`${cfg.label} needs the proxy — use the deployed app or run "node server.mjs".`);
           if (!res.ok) throw await providerError(res, cfg.label);
           const data = await res.json();
+          meta.finishReason = data.candidates?.[0]?.finishReason;
           return (data.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
         }
 
@@ -167,8 +168,9 @@ export const ai = {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ctrl.signal, body: JSON.stringify(body),
         });
         if (!res.ok) throw await providerError(res, cfg.label);
-        if (stream) return await readSSE(res, arm, (j) => (j.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join(''), onToken);
+        if (stream) return await readSSE(res, arm, (j) => (j.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join(''), onToken, meta);
         const data = await res.json();
+        meta.finishReason = data.candidates?.[0]?.finishReason;
         return (data.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
       }
 
@@ -234,8 +236,11 @@ export const ai = {
     const order = ai.getFailoverOrder();
     if (!order.length) throw new Error('No AI key set. Add your free Gemini or Groq key in settings.');
 
+    // Tools get a lean prompt (no image library / landing recipe) — cleaner output
+    // AND a much bigger share of the token budget, so the code isn't truncated.
+    const sysContent = isToolRequest(userPrompt) ? SYSTEM_PROMPT_TOOL : SYSTEM_PROMPT;
     const messages = [
-      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'system', content: sysContent },
       { role: 'user', content: buildTask(userPrompt, currentFiles) + imageNote },
     ];
 
@@ -265,6 +270,7 @@ export const ai = {
     }
 
     const errors = [];
+    let conciseNudged = false;
     for (let i = 0; i < attempts.length; i++) {
       const { provider, model } = attempts[i];
       const label = `${PROVIDERS[provider].label} (${model})`;
@@ -272,9 +278,10 @@ export const ai = {
       // One try per model; the attempts list itself provides resilience, so a
       // dead/overloaded model fails over immediately instead of stalling.
       let raw = null, netErr = null;
+      const meta = {};
       try {
         onAttempt?.(provider, i);
-        raw = await ai.chat(messages, { provider, model, signal, onToken, images, timeoutMs: images.length ? 90000 : 120000 });
+        raw = await ai.chat(messages, { provider, model, signal, onToken, images, meta, timeoutMs: images.length ? 90000 : 120000 });
       } catch (err) {
         if (err.name === 'AbortError' && signal?.aborted) throw err;
         netErr = err;
@@ -312,6 +319,21 @@ export const ai = {
         continue;
       }
 
+      // The reply was cut off by the token limit (code is incomplete). Retry the
+      // same model ONCE, asking for a more concise, complete answer.
+      const truncated = /length|max_?tokens/i.test(meta.finishReason || '');
+      if (truncated && !attempts[i]._truncRetried) {
+        attempts[i]._truncRetried = true;
+        if (!conciseNudged) {
+          messages.push({ role: 'user', content: 'Your previous answer was CUT OFF before the files were finished (incomplete code). Regenerate the ENTIRE project again from scratch, but write MORE CONCISELY (tighter CSS, compact JavaScript) so all three files fit and FINISH completely. Never stop mid-function or leave an unclosed bracket.' });
+          conciseNudged = true;
+        }
+        onRetry?.(provider, 1, 900);
+        try { await sleep(400, signal); } catch (e) { if (e.name === 'AbortError') throw e; }
+        i--; // retry this same attempt
+        continue;
+      }
+
       try {
         if (typeof console !== 'undefined') console.debug(`[AI reply · ${label}]\n${raw}`);
         const parsed = parseFiles(raw);
@@ -339,7 +361,8 @@ function sleep(ms, signal) {
 }
 
 // Read a Server-Sent-Events stream; `extract(json)` returns the text delta.
-async function readSSE(res, arm, extract, onToken) {
+// Records the final finish reason on `meta` so callers can detect truncation.
+async function readSSE(res, arm, extract, onToken, meta = {}) {
   const reader = res.body.getReader();
   const dec = new TextDecoder();
   let buf = '', full = '';
@@ -356,6 +379,8 @@ async function readSSE(res, arm, extract, onToken) {
       const payload = line.slice(5).trim();
       if (!payload || payload === '[DONE]') continue;
       let j; try { j = JSON.parse(payload); } catch { continue; }
+      const fr = j.choices?.[0]?.finish_reason || j.candidates?.[0]?.finishReason;
+      if (fr) meta.finishReason = fr;
       const piece = extract(j) || '';
       if (piece) { full += piece; try { onToken(piece, full); } catch { /* ignore */ } }
     }
@@ -584,6 +609,39 @@ Strict rules:
 - When modifying an existing project, output every file again with the changes applied.
 - Mobile-first and responsive. Valid, working code.
 - Do not wrap the files in JSON or code fences. Just the ===FILE: ...=== blocks.`;
+
+// Lean prompt for TYPE A tools/apps/games. It drops the whole image library and
+// landing-page recipe (useless for a tool) — which also frees a big chunk of the
+// token budget so the code is never truncated.
+const SYSTEM_PROMPT_TOOL = `You are a senior front-end engineer. Build a single, focused, fully-working APP/TOOL/GAME using ONLY HTML, CSS and vanilla JavaScript — no frameworks or build tools (a Google Fonts <link> is allowed).
+
+Build ONLY the working tool itself — nothing else. This is NOT a landing page.
+- ABSOLUTELY DO NOT add: a marketing hero, a "Features" section, feature cards, testimonials, pricing, fake statistics, a "Try it now"/"Get started" CTA, decorative stock photos, or any multi-section scrolling page. A calculator is a calculator, NOT a page about a calculator.
+- Layout: center the tool on the screen (flex/grid, min-height:100vh) inside ONE clean elevated card (padding, rounded corners 12–16px, soft shadow). A small title above the tool is fine; a tiny one-line footer is optional.
+- Functionality is the priority: wire EVERYTHING in script.js so every button/key works, and handle edge cases (divide-by-zero, clear, decimals, empty input, negative, repeated equals, etc.). Keep the JS correct and COMPLETE — never stop mid-function.
+
+DESIGN QUALITY (still make it look premium, just not a landing page):
+- FONT: load a modern Google Font (Poppins, Space Grotesk, Sora, Inter or Outfit) and use it everywhere.
+- COLOUR: a :root palette (rich background, one vivid accent). A tasteful gradient on the primary/accent buttons.
+- POLISH: rounded corners, soft shadows, smooth hover/active transitions, good spacing, clear hierarchy.
+- No decorative photos. If you want visual flair use CSS gradients/shapes or an emoji.
+- Fully responsive. Semantic, accessible HTML (buttons are <button>, inputs labelled).
+
+Return the COMPLETE contents of every file using EXACTLY this format, and NOTHING else — no explanations, no markdown code fences:
+
+===FILE: index.html===
+<the full file here>
+===FILE: style.css===
+<the full file here>
+===FILE: script.js===
+<the full file here>
+
+Strict rules:
+- ALWAYS output ALL THREE files IN FULL: index.html, style.css, script.js.
+- index.html MUST link <link rel="stylesheet" href="style.css"> in <head> and <script src="script.js"></script> right before </body>.
+- Finish every file COMPLETELY — never use "...", never stop early, never leave an unclosed function/bracket. Keep code concise so it fully fits.
+- When modifying an existing project, output every file again with the changes applied.
+- Do not wrap files in JSON or code fences. Just the ===FILE: ...=== blocks.`;
 
 // Robustly pull {files} out of the model's reply. Tries, in order:
 // 1) our ===FILE: name=== markers, 2) JSON {files}, 3) ``` fenced blocks,
