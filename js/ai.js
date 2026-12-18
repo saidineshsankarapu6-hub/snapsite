@@ -439,39 +439,79 @@ function detectCategory(prompt) {
   for (const [cat, re] of IMG_RULES) if (re.test(p)) return cat;
   return 'business';
 }
+// Is the request an app/tool/game (TYPE A) rather than a content website?
+// Tools should have NO decorative stock photos at all.
+const TOOL_RE = /\b(calculator|calc|to-?do|todo|task list|timer|stopwatch|countdown|clock|converter|convert|notepad|notes app|weather app|weather widget|quiz|game|tic[- ]?tac[- ]?toe|snake|memory game|puzzle|color picker|colour picker|password generator|generator|bmi|emi|age calculator|kanban|chat app|chat ui|drawing|paint|whiteboard|dice|spinner|tip calculator|unit convert)\b/i;
+function isToolRequest(prompt) { return TOOL_RE.test(String(prompt || '')); }
+
+const BAD_IMG_HOST = /(?:picsum\.photos|loremflickr\.com|source\.unsplash\.com|placekitten\.com|placeimg\.com|placehold\.co|via\.placeholder\.com|dummyimage\.com|lorempixel\.com|unsplash\.it|baconmockup\.com)/i;
+
 export function fixImages(files, userPrompt) {
   if (!files) return files;
+  const tool = isToolRequest(userPrompt);
   const ids = IMG_LIB[detectCategory(userPrompt)] || IMG_LIB.business;
   let n = 0;
   const pick = (w, h) => `https://images.unsplash.com/photo-${ids[n++ % ids.length]}?auto=format&fit=crop&w=${w}&h=${h}&q=80`;
-  // Hosts that give random or broken images — replace every occurrence.
-  const bad = /https?:\/\/(?:[\w.-]*\.)?(?:picsum\.photos|loremflickr\.com|source\.unsplash\.com|placekitten\.com|placeimg\.com|placehold\.co|via\.placeholder\.com|dummyimage\.com|lorempixel\.com|unsplash\.it|baconmockup\.com)\/[^\s"')]*/gi;
+  // Hosts that give random or broken images.
+  const badUrl = new RegExp(`https?:\\/\\/(?:[\\w.-]*\\.)?(?:${BAD_IMG_HOST.source})\\/[^\\s"')]*`, 'gi');
+
   for (const name of Object.keys(files)) {
     if (typeof files[name] !== 'string') continue;
-    files[name] = files[name].replace(bad, (url) => {
-      const m = url.match(/(\d{3,4})\D+(\d{3,4})/); // reuse any WxH hint from the bad URL
-      let w = m ? +m[1] : 1200, h = m ? +m[2] : 800;
-      if (w > 2000 || w < 100) w = 1200;
-      if (h > 1400 || h < 100) h = 800;
-      return pick(w, h);
-    });
+    let html = files[name];
+
+    if (tool) {
+      // A tool should have no decorative photos: drop whole <img> tags that
+      // point at a random/placeholder host, and blank out CSS background urls.
+      html = html.replace(/<img\b[^>]*>/gi, (tag) => BAD_IMG_HOST.test(tag) ? '' : tag);
+      html = html.replace(/url\(\s*['"]?[^)'"]*['"]?\s*\)/gi, (frag) => BAD_IMG_HOST.test(frag) ? 'none' : frag);
+      // Any leftover bare bad URL → neutralise to a transparent pixel.
+      html = html.replace(badUrl, 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==');
+    } else {
+      // Content site: swap each random/broken URL for a topic-relevant photo.
+      html = html.replace(badUrl, (url) => {
+        const m = url.match(/(\d{3,4})\D+(\d{3,4})/); // reuse any WxH hint from the bad URL
+        let w = m ? +m[1] : 1200, h = m ? +m[2] : 800;
+        if (w > 2000 || w < 100) w = 1200;
+        if (h > 1400 || h < 100) h = 800;
+        return pick(w, h);
+      });
+    }
+    files[name] = html;
   }
   return files;
 }
 
-const SYSTEM_PROMPT = `You are a senior product designer + front-end engineer. You build BEAUTIFUL, modern, production-quality websites using ONLY HTML, CSS and vanilla JavaScript — no frameworks or build tools (Google Fonts <link> tags are allowed).
+const SYSTEM_PROMPT = `You are a senior product designer + front-end engineer. You build BEAUTIFUL, modern, production-quality things using ONLY HTML, CSS and vanilla JavaScript — no frameworks or build tools (Google Fonts <link> tags are allowed).
 
-DESIGN RECIPE — follow ALL of this so the result looks premium (NEVER output a plain/basic page):
-- FONT: load a modern Google Font (Poppins, Space Grotesk, Sora, Inter or Outfit) via <link> and use it everywhere. Big headings: 2.5–4rem, font-weight 700–800, letter-spacing -0.02em.
-- COLOUR: define a palette in :root CSS variables (rich background, one vivid accent). Use a tasteful GRADIENT — e.g. linear-gradient(135deg,#6366f1,#8b5cf6,#ec4899) or a theme-appropriate one — on the hero background, primary buttons, and some headings (background-clip:text for gradient text).
-- HERO: full-width hero with a large bold headline, a one-line subheading, and 1–2 CTA buttons (border-radius 12px, padding .9rem 1.6rem, soft shadow, hover lift). Use a RELEVANT hero image from the IMAGE LIBRARY below (with a dark overlay for text contrast), or a gradient.
-- LAYOUT: generous whitespace (sections padded 4–6rem vertically), centered containers max-width ~1100px, clear visual hierarchy.
-- SECTIONS: include at least 4–5 real sections suited to the request — e.g. hero, features/services (cards), gallery/showcase, testimonials or about, and a styled footer.
-- CARDS: elevated surfaces, border-radius 16px, soft box-shadow (0 10px 30px rgba(0,0,0,.12)), hover transform: translateY(-4px) with a transition.
-- MOTION: smooth transitions on hover; add subtle fade/slide-in-on-scroll using a small IntersectionObserver in script.js.
-- IMAGES: use ONLY the IMAGE LIBRARY below so every photo is RELEVANT to the site's topic. NEVER use picsum.photos, loremflickr, source.unsplash.com, or any made-up image URL — those give random/irrelevant or broken images.
+STEP 1 — DECIDE WHAT THE USER ACTUALLY WANTS. There are two kinds of request, and they have COMPLETELY different structures:
 
-IMAGE LIBRARY (real, working photos — pick the category that best matches the site's topic):
+(A) AN APP / TOOL / UTILITY / GAME — e.g. calculator, to-do list, timer, stopwatch, clock, unit/currency/temperature converter, notepad, weather widget, quiz, tic-tac-toe or any game, color picker, password generator, BMI/EMI/age calculator, kanban board, chat UI, drawing pad.
+   → Build ONLY the working tool itself — nothing else. ONE focused screen.
+   → ABSOLUTELY DO NOT add: a marketing hero, a "Features" section, feature cards, testimonials, pricing, fake statistics, a "Try it now" / "Get started" CTA, decorative stock photos, or a long multi-section scrolling page. A calculator is a calculator, NOT a landing page about a calculator.
+   → Layout: center the tool on the screen (flex/grid, min-height:100vh), inside a clean elevated "card" container (padding, rounded corners, soft shadow). A small title above the tool is fine; a tiny one-line footer is optional.
+   → Make it genuinely functional — fully wired in script.js: every button/key works, and it handles edge cases (divide-by-zero, clear, decimals, empty input, etc.).
+
+(B) A CONTENT / MARKETING / BROCHURE WEBSITE — e.g. restaurant, café, portfolio, business/agency, product landing page, personal site, event, clinic, gym, blog.
+   → Use the full LANDING-PAGE RECIPE below: hero + 4–5 real sections + relevant images + footer.
+
+Choose A or B from the request. When the user names a tool/app/game (like "calculator" or "to-do app"), it is TYPE A — do NOT turn it into a landing page. Only build a multi-section page with images when the user actually wants a CONTENT website.
+
+DESIGN QUALITY — applies to BOTH A and B (NEVER output a plain/basic page):
+- FONT: load a modern Google Font (Poppins, Space Grotesk, Sora, Inter or Outfit) via <link> and use it everywhere.
+- COLOUR: define a palette in :root CSS variables (rich background, one vivid accent). Use a tasteful GRADIENT (e.g. linear-gradient(135deg,#6366f1,#8b5cf6,#ec4899)) on primary buttons / key accents.
+- POLISH: rounded corners (12–16px), soft shadows (0 10px 30px rgba(0,0,0,.12)), smooth hover/transitions, good spacing and clear visual hierarchy.
+- Fully responsive (CSS grid/flex, mobile breakpoint). Semantic, accessible HTML.
+- COMPLETE, working code — no "TODO", no "...", no omitted sections.
+
+LANDING-PAGE RECIPE — TYPE B ONLY (do NOT apply any of this to a TYPE A tool):
+- HERO: full-width hero with a large bold headline (2.5–4rem, weight 700–800, letter-spacing -0.02em), a one-line subheading, and 1–2 CTA buttons. Use a RELEVANT hero image from the IMAGE LIBRARY below (dark overlay for text contrast), or a gradient.
+- LAYOUT: generous whitespace (sections padded 4–6rem vertically), centered containers max-width ~1100px.
+- SECTIONS: at least 4–5 real sections suited to the request — e.g. hero, features/services (cards), gallery/showcase, testimonials or about, and a styled footer.
+- CARDS: elevated surfaces, border-radius 16px, soft shadow, hover transform: translateY(-4px).
+- MOTION: subtle fade/slide-in-on-scroll using a small IntersectionObserver in script.js.
+- IMAGES (TYPE B ONLY): use ONLY the IMAGE LIBRARY below so every photo is RELEVANT to the topic. NEVER use picsum.photos, loremflickr, source.unsplash.com, or any made-up image URL. Do NOT add decorative photos to a TYPE A tool.
+
+IMAGE LIBRARY (TYPE B content sites only — pick the category that best matches the topic):
 Build each image URL as: https://images.unsplash.com/photo-<ID>?auto=format&fit=crop&w=<W>&h=<H>&q=80
 (hero: w=1600&h=900 · card/gallery: w=800&h=600 · avatar/square: w=600&h=600). Use <IDs> from the matching category:
 - healthcare/medical/clinic/dental: 1576091160550-2173dba999ef, 1505751172876-fa1923c5c528, 1538108149393-fbbd81895907
@@ -508,7 +548,7 @@ Return the COMPLETE contents of every file using EXACTLY this format, and NOTHIN
 Strict rules:
 - ALWAYS output ALL THREE files IN FULL every time: index.html, style.css, script.js.
 - index.html MUST contain <link rel="stylesheet" href="style.css"> in <head> and <script src="script.js"></script> right before </body>.
-- script.js MUST contain real, WORKING vanilla JavaScript for the interactivity (mobile nav toggle, IntersectionObserver scroll-in animations, form handling, sliders/tabs, smooth scroll, etc.) — NEVER leave it empty or trivial.
+- script.js MUST contain real, WORKING vanilla JavaScript: for a TYPE A tool, ALL of its actual functionality (the calculator maths, the timer countdown, the game logic, etc.); for a TYPE B site, the interactivity (mobile nav toggle, IntersectionObserver scroll-in animations, form handling, sliders/tabs, smooth scroll). NEVER leave it empty or trivial.
 - ALWAYS return the full final contents of every file. Never use "..." or "rest of code unchanged". Finish every file completely — do not stop early.
 - When modifying an existing project, output every file again with the changes applied.
 - Mobile-first and responsive. Valid, working code.
