@@ -226,7 +226,7 @@ async function createFromPrompt(prompt) {
       { role: 'assistant', text: result.notes || `Built your site with ${PROVIDERS[result.provider].label}.`, files: result.files, applied: true },
     ];
     enterWorkspace('preview');
-    runPreview();
+    resetPreview();
     toast(`Site generated with ${PROVIDERS[result.provider].label} 🎉`, { type: 'success' });
   } catch (err) {
     hint.textContent = '';
@@ -245,7 +245,7 @@ async function handleImport(file) {
     const name = file.name.replace(/\.zip$/i, '');
     await createProject(name, files);
     enterWorkspace('preview');
-    runPreview();
+    resetPreview();
     toast('Project imported', { type: 'success' });
   } catch (err) {
     toast('Import failed: ' + err.message, { type: 'error', timeout: 5000 });
@@ -258,7 +258,7 @@ async function enterProject(id) {
   await openProject(id);
   aiThread = [];
   enterWorkspace('preview');
-  runPreview();
+  resetPreview();
 }
 
 function enterWorkspace(view = 'ai') {

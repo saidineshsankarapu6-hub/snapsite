@@ -546,10 +546,23 @@ STEP 1 — DECIDE WHAT THE USER ACTUALLY WANTS. There are two kinds of request, 
    → Layout: center the tool on the screen (flex/grid, min-height:100vh), inside a clean elevated "card" container (padding, rounded corners, soft shadow). A small title above the tool is fine; a tiny one-line footer is optional.
    → Make it genuinely functional — fully wired in script.js: every button/key works, and it handles edge cases (divide-by-zero, clear, decimals, empty input, etc.).
 
-(B) A CONTENT / MARKETING / BROCHURE WEBSITE — e.g. restaurant, café, portfolio, business/agency, product landing page, personal site, event, clinic, gym, blog.
-   → Use the full LANDING-PAGE RECIPE below: hero + 4–5 real sections + relevant images + footer.
+(B) A CONTENT / MARKETING / BROCHURE / GREETING WEBSITE — e.g. restaurant, café, portfolio, business/agency, product landing page, personal site, event, clinic, gym, blog, a birthday/celebration/greeting site.
+   → Use the LANDING-PAGE RECIPE below: a real website with a nav, hero, several substantial sections, relevant images, working interactivity and a footer. It must LOOK AND FEEL like a real multi-section website — NOT a single thin card or a plain "greeting photo".
+   → MULTI-PAGE: if the request suits more than one page (e.g. "a birthday website with a few pages"), create 2–4 pages — index.html plus extra pages like gallery.html, wishes.html, about.html. Put the SAME nav bar on every page linking them with real relative filenames (href="gallery.html"), and OUTPUT every page in full. Keep each page concise so all files finish completely. A single rich multi-section page is also fine when that fits the request better — but give it real depth.
+   → Any interactive feature you show (make-a-wish form, gallery lightbox, countdown, slideshow, music toggle, RSVP) MUST be fully implemented and working in script.js — see CORE RULES.
 
 Choose A or B from the request. When the user names a tool/app/game (like "calculator" or "to-do app"), it is TYPE A — do NOT turn it into a landing page. Only build a multi-section page with images when the user actually wants a CONTENT website.
+
+CORE RULES — these OVERRIDE everything else and apply to BOTH A and B:
+1. READ THE PROMPT CAREFULLY and build EXACTLY what is asked — nothing more, nothing less. Do NOT invent extra pages, extra sections, extra features, fake products, fake brands or filler the user did not ask for. Match the scope of the request.
+2. EVERY INTERACTIVE ELEMENT MUST ACTUALLY WORK. If you put a button, link, form, tab, slider, toggle, menu or "feature" on the page, you MUST fully implement it in script.js so it does something real when clicked. NEVER show a control that does nothing.
+3. NEVER create a dead/placeholder link. A broken href reloads or escapes the page. Rules:
+   - A button that runs JavaScript MUST be <button type="button"> (never a bare <a href="#">).
+   - Links that scroll within the page use href="#section-id" and that id MUST exist on the page.
+   - Links to another page of a MULTI-PAGE site use the real relative filename you also created (e.g. href="about.html").
+   - NEVER output href="/", href="#", href="javascript:void(0)", or a link to a page/section that does not exist.
+4. Forms must NOT reload the page: the <form> handler must call event.preventDefault() and then do the real action (show the message, add the item, etc.).
+5. If you are unsure whether to add something, DON'T. A smaller site where everything works beats a bigger one with broken parts.
 
 DESIGN QUALITY — applies to BOTH A and B (NEVER output a plain/basic page):
 - FONT: load a modern Google Font (Poppins, Space Grotesk, Sora, Inter or Outfit) via <link> and use it everywhere.
@@ -602,9 +615,10 @@ Return the COMPLETE contents of every file using EXACTLY this format, and NOTHIN
 <the full file here>
 
 Strict rules:
-- ALWAYS output ALL THREE files IN FULL every time: index.html, style.css, script.js.
-- index.html MUST contain <link rel="stylesheet" href="style.css"> in <head> and <script src="script.js"></script> right before </body>.
-- script.js MUST contain real, WORKING vanilla JavaScript: for a TYPE A tool, ALL of its actual functionality (the calculator maths, the timer countdown, the game logic, etc.); for a TYPE B site, the interactivity (mobile nav toggle, IntersectionObserver scroll-in animations, form handling, sliders/tabs, smooth scroll). NEVER leave it empty or trivial.
+- ALWAYS output at least index.html, style.css and script.js IN FULL. For a multi-page site, ALSO output every extra .html page in full (each is a complete document linking the same style.css and script.js and carrying the shared nav).
+- index.html (and every page) MUST contain <link rel="stylesheet" href="style.css"> in <head> and <script src="script.js"></script> right before </body>.
+- EVERY link and button must work (see CORE RULES): no href="/", no dead "#" links, no controls without a real JS implementation. Links between pages use the real relative filenames you created.
+- script.js MUST contain real, WORKING vanilla JavaScript: for a TYPE A tool, ALL of its actual functionality (the calculator maths, the timer countdown, the game logic, etc.); for a TYPE B site, the interactivity (mobile nav toggle, scroll-in animations, form handling with preventDefault, sliders/tabs, lightbox, countdown). NEVER leave it empty or trivial, and NEVER reference a handler you didn't write.
 - ALWAYS return the full final contents of every file. Never use "..." or "rest of code unchanged". Finish every file completely — do not stop early.
 - When modifying an existing project, output every file again with the changes applied.
 - Mobile-first and responsive. Valid, working code.
@@ -639,6 +653,8 @@ Return the COMPLETE contents of every file using EXACTLY this format, and NOTHIN
 Strict rules:
 - ALWAYS output ALL THREE files IN FULL: index.html, style.css, script.js.
 - index.html MUST link <link rel="stylesheet" href="style.css"> in <head> and <script src="script.js"></script> right before </body>.
+- EVERY button/control must WORK: wire it fully in script.js. Buttons are <button type="button">. No dead href="#" or href="/" links. Never show a control that does nothing.
+- Build ONLY what was asked — do not add extra features, screens or filler.
 - Finish every file COMPLETELY — never use "...", never stop early, never leave an unclosed function/bracket. Keep code concise so it fully fits.
 - When modifying an existing project, output every file again with the changes applied.
 - Do not wrap files in JSON or code fences. Just the ===FILE: ...=== blocks.`;

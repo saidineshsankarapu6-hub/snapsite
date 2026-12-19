@@ -227,10 +227,10 @@ export function setDeployInfo(info) {
 
 // Build a single HTML document string for preview/export by inlining local
 // style.css and script.js references. Returns the combined HTML.
-export function buildPreviewDoc(project = state.project) {
+export function buildPreviewDoc(project = state.project, entry = 'index.html') {
   if (!project) return '';
   const f = project.files;
-  let html = f['index.html'] || '<!doctype html><html><body></body></html>';
+  let html = f[entry] || f['index.html'] || '<!doctype html><html><body></body></html>';
 
   // Inline <link rel="stylesheet" href="style.css">
   html = html.replace(/<link[^>]*rel=["']?stylesheet["']?[^>]*>/gi, (tag) => {

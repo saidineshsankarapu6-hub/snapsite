@@ -7,6 +7,7 @@ import { buildPreviewDoc, state } from './store.js';
 
 let frameWrap, iframe, onLog, viewport = 'mobile';
 let channelId = 0;
+let currentEntry = 'index.html'; // which page of the project the preview shows
 
 const BRIDGE = `<script>
 (function(){
@@ -50,6 +51,29 @@ const BRIDGE = `<script>
   }
   window.addEventListener('load', function(){ setTimeout(unhide, 1400); });
   setTimeout(unhide, 2500);
+
+  // Keep navigation INSIDE the preview. A srcdoc iframe's base URL is the parent
+  // (Snapsite) app, so a bare <a href="/"> or a form submit would escape to the
+  // Snapsite main page. We intercept every click: in-page #anchors scroll as
+  // normal; a link to another page in this project swaps the preview to it;
+  // external links open in a new tab; dead/empty links are blocked.
+  document.addEventListener('click', function(e){
+    var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    if (!a) return;
+    var href = a.getAttribute('href') || '';
+    if (href === '' || href === '#') { e.preventDefault(); return; }
+    if (href.charAt(0) === '#') return;                      // in-page anchor: allow
+    if (/^(mailto:|tel:)/i.test(href)) return;               // allow mail/phone
+    if (/^(https?:)?\/\//i.test(href)) {                     // external: new tab
+      e.preventDefault(); try { window.open(href, '_blank'); } catch(_){} return;
+    }
+    e.preventDefault();                                      // internal page: swap
+    var page = href.replace(/^\.?\//, '').split(/[?#]/)[0];
+    try { parent.postMessage({ __psnav: true, ch: PID, page: page }, '*'); } catch(_){}
+  }, true);
+  // Never let a <form> navigate the frame away; the page's own submit handler
+  // (if any) still runs because preventDefault doesn't stop other listeners.
+  document.addEventListener('submit', function(e){ e.preventDefault(); }, true);
 })();
 <\/script>`;
 
@@ -58,8 +82,14 @@ export function initPreview({ wrap, onConsole }) {
   onLog = onConsole;
   window.addEventListener('message', (e) => {
     const d = e.data;
-    if (d && d.__psconsole && d.ch === channelId && onLog) {
-      onLog({ level: d.level, text: d.text });
+    if (!d || d.ch !== channelId) return;
+    if (d.__psconsole && onLog) { onLog({ level: d.level, text: d.text }); return; }
+    if (d.__psnav) {
+      // A link inside the preview points to another page of the project.
+      const page = (d.page || '').replace(/^\.?\//, '');
+      const files = state.project?.files || {};
+      if (files[page] != null) { currentEntry = page; run(); }
+      else if (onLog) onLog({ level: 'warn', text: `Preview: page "${page}" not found in this project.` });
     }
   });
 }
@@ -74,6 +104,8 @@ export function getViewport() { return viewport; }
 // Build the document and (re)create the iframe so each run starts clean.
 export function run() {
   if (!frameWrap || !state.project) return;
+  // Self-heal: if the tracked page no longer exists, fall back to index.html.
+  if (state.project.files[currentEntry] == null) currentEntry = 'index.html';
   channelId++;
   const doc = buildDocument();
 
@@ -89,11 +121,12 @@ export function run() {
 
 export function reset() {
   if (iframe) { iframe.remove(); iframe = null; }
+  currentEntry = 'index.html'; // reset to the home page
   run();
 }
 
 function buildDocument() {
-  let html = buildPreviewDoc(state.project);
+  let html = buildPreviewDoc(state.project, currentEntry);
   const inject = `<script>window.__PS_CH__=${channelId};<\/script>${BRIDGE}`;
   // Insert the bridge as early as possible so it captures everything.
   if (/<head[^>]*>/i.test(html)) {
