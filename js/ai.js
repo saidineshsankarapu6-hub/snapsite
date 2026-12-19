@@ -236,18 +236,22 @@ export const ai = {
     const order = ai.getFailoverOrder();
     if (!order.length) throw new Error('No AI key set. Add your free Gemini or Groq key in settings.');
 
+    // An untouched starter project is NOT something to preserve — the first real
+    // request on it is a fresh BUILD, not an edit. So ignore starter files.
+    const realEdit = currentFiles && Object.keys(currentFiles).length > 0 && !isStarterFiles(currentFiles);
+    const effFiles = realEdit ? currentFiles : null;
+
     // Pick the system prompt:
-    // - EDIT (existing project): preservation-focused — change ONLY what's asked.
+    // - EDIT (real existing project): preservation-focused — change ONLY what's asked.
     // - Tool/app/game: lean builder prompt (no image library/landing recipe).
     // - Otherwise: full content-site builder.
     // Tools/edits also use less of the token budget, so the code isn't truncated.
-    const isEdit = currentFiles && Object.keys(currentFiles).length > 0;
-    const sysContent = isEdit ? SYSTEM_PROMPT_EDIT
+    const sysContent = realEdit ? SYSTEM_PROMPT_EDIT
       : isToolRequest(userPrompt) ? SYSTEM_PROMPT_TOOL
       : SYSTEM_PROMPT;
     const messages = [
       { role: 'system', content: sysContent },
-      { role: 'user', content: buildTask(userPrompt, currentFiles) + imageNote },
+      { role: 'user', content: buildTask(userPrompt, effFiles) + imageNote },
     ];
 
     // Build (provider, model) attempts. Gemini gets alternate models (so an
@@ -500,6 +504,15 @@ function detectCategory(prompt) {
 // Tools should have NO decorative stock photos at all.
 const TOOL_RE = /\b(calculator|calc|to-?do|todo|task list|timer|stopwatch|countdown|clock|converter|convert|notepad|notes app|weather app|weather widget|quiz|game|tic[- ]?tac[- ]?toe|snake|memory game|puzzle|color picker|colour picker|password generator|generator|bmi|emi|age calculator|kanban|chat app|chat ui|drawing|paint|whiteboard|dice|spinner|tip calculator|unit convert)\b/i;
 function isToolRequest(prompt) { return TOOL_RE.test(String(prompt || '')); }
+
+// Is this the untouched default STARTER project? If so, a request against it is a
+// fresh build, not an edit — we must not "preserve" the placeholder template.
+function isStarterFiles(files) {
+  if (!files) return false;
+  const html = files['index.html'] || '';
+  return /Edit the code, or ask the AI to build something/i.test(html)
+      || (/>\s*Hello\s*👋/.test(html) && /id=["']cta["']/.test(html));
+}
 
 const BAD_IMG_HOST = /(?:picsum\.photos|loremflickr\.com|source\.unsplash\.com|placekitten\.com|placeimg\.com|placehold\.co|via\.placeholder\.com|dummyimage\.com|lorempixel\.com|unsplash\.it|baconmockup\.com)/i;
 
