@@ -236,9 +236,15 @@ export const ai = {
     const order = ai.getFailoverOrder();
     if (!order.length) throw new Error('No AI key set. Add your free Gemini or Groq key in settings.');
 
-    // Tools get a lean prompt (no image library / landing recipe) — cleaner output
-    // AND a much bigger share of the token budget, so the code isn't truncated.
-    const sysContent = isToolRequest(userPrompt) ? SYSTEM_PROMPT_TOOL : SYSTEM_PROMPT;
+    // Pick the system prompt:
+    // - EDIT (existing project): preservation-focused — change ONLY what's asked.
+    // - Tool/app/game: lean builder prompt (no image library/landing recipe).
+    // - Otherwise: full content-site builder.
+    // Tools/edits also use less of the token budget, so the code isn't truncated.
+    const isEdit = currentFiles && Object.keys(currentFiles).length > 0;
+    const sysContent = isEdit ? SYSTEM_PROMPT_EDIT
+      : isToolRequest(userPrompt) ? SYSTEM_PROMPT_TOOL
+      : SYSTEM_PROMPT;
     const messages = [
       { role: 'system', content: sysContent },
       { role: 'user', content: buildTask(userPrompt, currentFiles) + imageNote },
@@ -427,7 +433,7 @@ function buildTask(userPrompt, currentFiles) {
       if (typeof content === 'string' && content.startsWith('data:')) images.push(name);
       else textFiles[name] = content;
     }
-    task += `Here are the CURRENT project files. Modify them to satisfy the request and return the FULL updated files:\n`;
+    task += `This is an EDIT, not a redesign. Apply ONLY the change requested above and keep EVERYTHING ELSE (theme, colours, fonts, layout, text, images, other pages) exactly the same. Return the FULL updated contents of every file below.\n`;
     for (const [name, content] of Object.entries(textFiles)) task += `\n=== ${name} ===\n${content}\n`;
     if (images.length) {
       task += `\nThe project also contains these IMAGE files the user uploaded. Reference them by path (e.g. <img src="${images[0]}"> or CSS background url("${images[0]}")). Do NOT output their data, and do NOT create files for them:\n`
@@ -658,6 +664,33 @@ Strict rules:
 - Finish every file COMPLETELY — never use "...", never stop early, never leave an unclosed function/bracket. Keep code concise so it fully fits.
 - When modifying an existing project, output every file again with the changes applied.
 - Do not wrap files in JSON or code fences. Just the ===FILE: ...=== blocks.`;
+
+// Prompt for EDITS to an existing project. It is deliberately lean and
+// preservation-focused: apply ONLY the requested change, keep everything else
+// byte-for-byte. (It's also short on purpose — an edit already sends the whole
+// current project as input, so a big system prompt would risk truncation.)
+const SYSTEM_PROMPT_EDIT = `You are a senior front-end engineer EDITING an existing website (plain HTML/CSS/JS, no frameworks).
+
+You are given the user's change request and the current project files. Your ONLY job is to apply that one change.
+
+STRICT EDIT RULES:
+- Apply ONLY what the user asked for — nothing else.
+- PRESERVE everything else EXACTLY as it is: the theme, colours, fonts, layout, structure, wording, images, sections and all other pages. Do NOT redesign, re-theme, reorder, rename, remove or "improve" anything the request did not mention.
+- Only change the theme/colours/layout if the user EXPLICITLY asked for that.
+- Keep all existing features working. Any control you add must fully work: buttons are <button type="button">, forms call event.preventDefault(), no dead href="/" or href="#" links, links point to real pages/sections that exist.
+- Keep the existing filenames and every page/file; do not drop files.
+
+Output the FULL updated contents of EVERY file in the project (even files you didn't change), using EXACTLY this format and NOTHING else — no explanations, no markdown code fences:
+
+===FILE: index.html===
+<the full file>
+===FILE: style.css===
+<the full file>
+===FILE: script.js===
+<the full file>
+(…and every other page/file in the project, each in full)
+
+Finish every file COMPLETELY — never use "..." or "rest unchanged". Keep output tight so everything fits.`;
 
 // Robustly pull {files} out of the model's reply. Tries, in order:
 // 1) our ===FILE: name=== markers, 2) JSON {files}, 3) ``` fenced blocks,
